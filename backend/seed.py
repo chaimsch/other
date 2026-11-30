@@ -207,13 +207,11 @@ def ensure_settings(db, password: Optional[str] = None) -> Settings:
         db.commit()
         db.refresh(row)
         return row
-    # On first boot of a hosted demo, replace the default password if an env password is set.
-    # Do not override a password the owner already changed in the app.
-    if env_pw and (not row.password_hash or verify_password(DEFAULT_PASSWORD, row.password_hash)):
-        if not verify_password(env_pw, row.password_hash or ""):
-            row.password_hash = hash_password(env_pw)
-            db.commit()
-            db.refresh(row)
+    # Hosted deploys: WASHDESK_OWNER_PASSWORD is the source of truth on boot.
+    if env_pw and not verify_password(env_pw, row.password_hash or ""):
+        row.password_hash = hash_password(env_pw)
+        db.commit()
+        db.refresh(row)
     return row
 
 
