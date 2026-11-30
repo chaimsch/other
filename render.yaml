@@ -1,0 +1,15 @@
+# Render Blueprint: free web service for the Car Wash Analytics demo.
+# https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: washdesk
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-deploy.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: WASHDESK_OWNER_PASSWORD
+        sync: false

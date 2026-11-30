@@ -1,0 +1,13 @@
+# Full local set, including unused ML packages for later video/face work.
+# For hosting, install requirements-deploy.txt instead (much smaller and faster).
+fastapi==0.115.0
+uvicorn==0.32.0
+sqlalchemy==2.0.36
+pydantic==2.10.0
+python-multipart==0.0.12
+opencv-python-headless==4.10.0.84
+ultralytics==8.3.40
+deepface==0.0.93
+pillow==11.0.0
+python-dotenv==1.0.1
+requests==2.32.3

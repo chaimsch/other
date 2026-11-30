@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+data/*.db
+*.log
+bin/
+tmp/
+backend/uploads/
+RENDER_LOGIN.txt
