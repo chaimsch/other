@@ -288,7 +288,7 @@ function wizardBody(id) {
     const seed = cams.length ? cams : bays.map((b) => ({ name: b.name + " bay", bay_id: b.id, role: "bay", rtsp_url: "" }));
     return `
       <h1>Link cameras</h1>
-      <p class="lede">Add a camera for each bay you want to watch. Paste the stream address from your camera (it usually starts with rtsp://). You can test the address later — live video needs the camera on your network.</p>
+      <p class="lede">Add a camera for each bay you want to watch. For Reolink cameras, after setup you will find exact stream addresses on the Cameras page. Paste the address here (it usually starts with rtsp://). Live video from the online app needs the camera to be reachable from the internet, or WashDesk running at the shop.</p>
       <div id="w-cams" class="list-stack">${seed.map((c) => cameraEditorRow(c, bays)).join("")}</div>
       <button class="btn" style="margin-top:12px" data-act="add-cam-row">${icon("plus")} Add camera</button>
       ${wizActions(true)}`;
@@ -562,13 +562,107 @@ function renderEmployees() {
       </div></div>`).join("")}</div>`;
 }
 
+function renderCameraGuides() {
+  return `
+    <details class="guide-fold" open>
+      <summary>How to connect a Reolink camera</summary>
+      <div class="guide-body">
+        <div class="callout warn">This online WashDesk app runs on the internet. It cannot see a camera that only lives on your shop Wi-Fi (addresses like 192.168...). You can still save the stream address here, and you can count cars by uploading a snapshot. For live counting, either run WashDesk on a computer at the wash, or carefully publish the camera (port forwarding) so it has a public address.</div>
+        <h3>1. Turn on the camera's stream (RTSP)</h3>
+        <p>On your phone, open the <strong>Reolink</strong> app, sign in, and open the camera (or the NVR / Home Hub).</p>
+        <ol>
+          <li>Tap the gear (settings) for that device.</li>
+          <li>Go to <strong>More Features &rarr; Advanced Network Settings &rarr; Server Settings</strong>.</li>
+          <li>Turn <strong>RTSP</strong> on. Leave the port at <strong>554</strong> unless you already changed it. If you changed it, write the new number down &mdash; you'll need it in the address.</li>
+          <li>Some models also let you turn on <strong>HTTP</strong> (usually port 80). That's useful later for a still photo.</li>
+        </ol>
+        <p>On a computer: in the Reolink Client, or in a web browser at the camera's address, go to <strong>Network &rarr; Advanced &rarr; Server Settings</strong> (or <strong>Port Settings</strong> on an NVR) and enable RTSP the same way.</p>
+        <p class="hint">Battery-powered Reolink cameras often cannot leave RTSP on, and when they can, the stream may sleep after a few minutes. Plug-in cameras work more reliably.</p>
+        <h3>2. Find the camera's IP address</h3>
+        <ol>
+          <li>In the Reolink app, open the device settings and look for <strong>Network Information</strong> or <strong>IP address</strong>.</li>
+          <li>Or open the Reolink Client on a computer on the same Wi-Fi &mdash; it lists each camera and its IP, like <strong>192.168.1.25</strong>.</li>
+          <li>For cameras plugged into a <strong>Reolink NVR or Home Hub</strong>, use the <strong>NVR's / Hub's IP</strong>, not each camera's IP, and use the channel number below.</li>
+        </ol>
+        <h3>3. Build the stream address</h3>
+        <p>Use the camera (or NVR) login. Reolink recommends a password <strong>without special characters</strong> in this address. If you changed the RTSP port from 554, put <code>:PORT</code> after the IP.</p>
+        <p><strong>A single camera</strong> (channel is always 01):</p>
+        <pre class="code-box">Clear picture (main stream):
+rtsp://USERNAME:PASSWORD@CAMERA_IP/Preview_01_main
+
+Smaller / smoother (sub stream &mdash; usually better to start with):
+rtsp://USERNAME:PASSWORD@CAMERA_IP/Preview_01_sub
+
+If you changed the port from 554:
+rtsp://USERNAME:PASSWORD@CAMERA_IP:554/Preview_01_sub</pre>
+        <p><strong>A Reolink NVR or Home Hub</strong> &mdash; use the NVR/Hub username and password. Channel numbers in the address start at <strong>01</strong> for the first camera, <strong>02</strong> for the second, and so on:</p>
+        <pre class="code-box">Channel 1, clear:  rtsp://USERNAME:PASSWORD@NVR_IP/Preview_01_main
+Channel 1, fluent: rtsp://USERNAME:PASSWORD@NVR_IP/Preview_01_sub
+Channel 2, fluent: rtsp://USERNAME:PASSWORD@NVR_IP/Preview_02_sub</pre>
+        <p class="hint">Some older software uses <code>h264Preview_01_main</code> instead of <code>Preview_01_main</code>. If one form doesn't work, try the other.</p>
+        <h3>4. Paste it into WashDesk</h3>
+        <ol>
+          <li>On this page, click <strong>Add camera</strong> (or Edit).</li>
+          <li>Name it (for example, "Automatic 1 entry"), pick the bay, and paste the address into <strong>Stream address</strong>.</li>
+          <li>Click <strong>Save camera</strong>, then <strong>Test connection</strong>. That checks the address is written correctly. It does not prove this online server can see the live picture yet.</li>
+        </ol>
+        <p>To confirm the address on the shop network, you can also paste it into <strong>VLC</strong> (Media &rarr; Open Network Stream) on a computer connected to the same Wi-Fi.</p>
+      </div>
+    </details>
+    <details class="guide-fold">
+      <summary>How to count cars (free Roboflow model)</summary>
+      <div class="guide-body">
+        <p>WashDesk uses <strong>Roboflow</strong> to count cars in a still photo. The free plan does not need a credit card and includes monthly credits &mdash; enough for tens of thousands of photos. We recommend the public <strong>coco/50</strong> model (it already knows cars, trucks, and buses), so you don't have to train anything.</p>
+        <div class="callout info">You can try counting right now by uploading a photo once your API key is saved. Automatic counting from a live Reolink on the shop Wi-Fi is not available from this online server. For that, run WashDesk at the wash, or give the camera a public snapshot address.</div>
+        <h3>Sign up and get your key</h3>
+        <ol>
+          <li>Open <a href="https://app.roboflow.com" target="_blank" rel="noopener">app.roboflow.com</a> and create a free account (email or Google is fine). Choose the <strong>Free</strong> plan &mdash; you should not need a credit card.</li>
+          <li>After you sign in, click your workspace or account in the lower-left, then open <strong>Settings</strong> (or go to <a href="https://app.roboflow.com/settings/api" target="_blank" rel="noopener">app.roboflow.com/settings/api</a>).</li>
+          <li>Open <strong>Roboflow API</strong> or <strong>API Keys</strong> and copy the <strong>Private API Key</strong>. Keep this private, like a password.</li>
+          <li>In WashDesk, go to <a href="#/settings">Settings</a>. Paste the key into <strong>Roboflow API key</strong>. Leave the model as <strong>coco/50</strong> unless you have a different model from Roboflow Universe.</li>
+          <li>Click <strong>Save car-detection settings</strong>, then come back here and upload a photo of the bay to try it.</li>
+        </ol>
+        <p class="hint">The first count can take several seconds while Roboflow wakes the model. After that it is usually quicker.</p>
+      </div>
+    </details>`;
+}
+
+function renderDetectPanel() {
+  const s = state.data.settings || {};
+  const keySet = s.roboflow_api_key_set;
+  const last = state.detectResult;
+  let result = "";
+  if (last) {
+    if (last.error) result = `<p class="error-text detect-result">${escapeHtml(last.error)}</p>`;
+    else {
+      const parts = Object.entries(last.by_class || {}).map(([k,v]) => `${v} ${escapeHtml(k)}`).join(", ");
+      result = `<div class="detect-result">
+        <div class="big">${last.vehicle_count} vehicle${last.vehicle_count === 1 ? "" : "s"} found</div>
+        <p class="hint">${parts || "No vehicle labels in this photo."}${last.note ? "<br>" + escapeHtml(last.note) : ""}</p>
+      </div>`;
+    }
+  }
+  return `<div class="card">
+    <h2>Count cars in a photo</h2>
+    <p class="hint" style="margin-bottom:12px">${keySet ? "Your Roboflow key is saved" + (s.roboflow_api_key_hint ? " (" + escapeHtml(s.roboflow_api_key_hint) + ")" : "") + ". Upload a snapshot from a bay camera, or any photo of cars, to try the model." : "Save a free Roboflow API key in Settings first — the steps are in “How to count cars” above."}</p>
+    <form id="detectForm" class="form-grid">
+      <label class="field">Photo from the bay (or any car photo)
+        <input name="file" type="file" accept="image/*" ${keySet ? "" : "disabled"}>
+      </label>
+      <button class="btn btn-primary" type="submit" ${keySet ? "" : "disabled"}>${icon("spark")} Count cars</button>
+    </form>
+    ${result}
+  </div>`;
+}
+
 function renderCameras() {
   const rows = state.data.cameras || [];
   const bays = state.data.bays || [];
   const bayName = (id) => (bays.find((b) => b.id === id) || {}).name || "Unassigned";
   const btn = `<button class="btn btn-primary" data-act="edit-cam">${icon("plus")} Add camera</button>`;
-  if (!rows.length) return `<div class="card">${empty("camera", "No cameras yet", "Link a camera to a bay with its stream address. You can test the connection before going live.", btn)}</div>`;
-  return `<div class="section-head"><p class="hint">Paste the stream address from each camera. Live video needs a camera that’s actually on your network.</p>${btn}</div>
+  const intro = `${renderCameraGuides()}${renderDetectPanel()}`;
+  if (!rows.length) return `${intro}<div class="card">${empty("camera", "No cameras yet", "Link a camera to a bay with its stream address. You can test the connection before going live.", btn)}</div>`;
+  return `${intro}<div class="section-head"><p class="hint">Paste the stream address from each camera. Live video from this online app needs the camera to be reachable from the internet.</p>${btn}</div>
     <div class="cam-grid">${rows.map((c) => `
       <div class="cam-card">
         <div class="cam-preview">
@@ -719,6 +813,21 @@ function renderSettings() {
         <label class="field">New password <input id="set-new" type="password"></label>
         <button class="btn" data-act="save-password">Change password</button>
         <button class="btn btn-ghost" data-act="logout">${icon("logOut")} Sign out</button>
+      </div>
+    </div>
+    <div class="card form-grid">
+      <h2>Car detection (Roboflow)</h2>
+      <p class="hint">Paste your free Private API key from <a href="https://app.roboflow.com/settings/api" target="_blank" rel="noopener">Roboflow → Settings → API</a>. Leave the model as coco/50 unless you have another Universe model. Step-by-step help is on the <a href="#/cameras">Cameras</a> page.</p>
+      <label class="field">Roboflow API key
+        <input id="set-rf-key" type="password" placeholder="${s.roboflow_api_key_set ? "Key saved" + (s.roboflow_api_key_hint ? " " + s.roboflow_api_key_hint : "") + " — paste a new one to replace it" : "Paste your Private API Key"}" autocomplete="off">
+      </label>
+      <label class="field">Model ID
+        <input id="set-rf-model" value="${escapeHtml(s.roboflow_model_id || "coco/50")}" placeholder="coco/50">
+        <span class="hint">Default coco/50 detects cars, trucks, and buses. You usually don’t need to change this.</span>
+      </label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary" data-act="save-detection">Save car-detection settings</button>
+        ${s.roboflow_api_key_set ? `<button class="btn" data-act="clear-detection">Remove saved key</button>` : ""}
       </div>
     </div>
     <div class="card">
@@ -1025,6 +1134,21 @@ function bind() {
         } catch (err) { toast(err.message); }
         return;
       }
+      if (act === "save-detection") {
+        const key = ($("#set-rf-key") && $("#set-rf-key").value.trim()) || "";
+        const model = ($("#set-rf-model") && $("#set-rf-model").value.trim()) || "coco/50";
+        const body = { roboflow_model_id: model };
+        if (key) body.roboflow_api_key = key;
+        await api("/api/settings", { method: "PUT", json: body });
+        toast(key ? "Car-detection settings saved." : "Model saved. Paste an API key to connect Roboflow.");
+        await loadRoute(); render(); return;
+      }
+      if (act === "clear-detection") {
+        if (!confirm("Remove the saved Roboflow API key from WashDesk?")) return;
+        await api("/api/settings", { method: "PUT", json: { clear_roboflow_api_key: true } });
+        toast("Roboflow key removed.");
+        await loadRoute(); render(); return;
+      }
       if (act === "export-csv") {
         e.preventDefault();
         const f = state.report;
@@ -1043,6 +1167,22 @@ function bind() {
 
   const form = $("#entityForm");
   if (form) form.addEventListener("submit", onEntitySave);
+  const df = $("#detectForm");
+  if (df) df.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fileInput = df.querySelector("input[name=file]");
+    if (!fileInput || !fileInput.files || !fileInput.files[0]) { toast("Choose a photo first."); return; }
+    const fd = new FormData();
+    fd.set("file", fileInput.files[0]);
+    try {
+      const r = await api("/api/detection/count", { method: "POST", body: fd });
+      state.detectResult = r;
+      render();
+    } catch (err) {
+      state.detectResult = { error: err.message };
+      render();
+    }
+  });
   const rf = $("#reportFilters");
   if (rf) rf.addEventListener("submit", async (e) => {
     e.preventDefault();

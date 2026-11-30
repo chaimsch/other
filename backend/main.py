@@ -9,13 +9,13 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from collections import defaultdict
 from urllib.parse import urlparse
-import json, os, re, sys, uuid, secrets, csv, io
+import json, os, re, sys, uuid, secrets, csv, io, urllib.request, urllib.error
 
 BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from models import SessionLocal, Settings, AuthSession, Bay, Camera, Employee, Consumable, Package, Event
+from models import SessionLocal, Settings, AuthSession, Bay, Camera, Employee, Consumable, Package, Event, migrate_schema
 from seed import (
     VALID_SIZES, DEFAULT_PASSWORD, DEFAULT_USERNAME,
     compute_costs, seed_demo, seed_if_empty, ensure_settings, clear_business_data,
@@ -39,6 +39,7 @@ def get_db():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    migrate_schema()
     db = SessionLocal()
     try:
         seed_if_empty(db)
@@ -140,9 +141,16 @@ class SettingsIn(BaseModel):
     payroll_overhead_pct: Optional[float] = None
     typical_shift_hours: Optional[float] = None
     setup_complete: Optional[bool] = None
+    roboflow_api_key: Optional[str] = None
+    clear_roboflow_api_key: Optional[bool] = None
+    roboflow_model_id: Optional[str] = None
+
+
+DEFAULT_ROBOFLOW_MODEL = "coco/50"
 
 
 def settings_out(s: Settings):
+    key = s.roboflow_api_key or ""
     return {
         "business_name": s.business_name,
         "payroll_overhead_pct": s.payroll_overhead_pct,
@@ -152,6 +160,9 @@ def settings_out(s: Settings):
         "username": DEFAULT_USERNAME,
         "using_default_password": verify_password(DEFAULT_PASSWORD, s.password_hash or ""),
         "default_password": DEFAULT_PASSWORD if verify_password(DEFAULT_PASSWORD, s.password_hash or "") else None,
+        "roboflow_api_key_set": bool(key),
+        "roboflow_api_key_hint": ("••••" + key[-4:]) if len(key) >= 4 else (None if not key else "••••"),
+        "roboflow_model_id": s.roboflow_model_id or DEFAULT_ROBOFLOW_MODEL,
     }
 
 
@@ -170,6 +181,13 @@ def update_settings(body: SettingsIn, settings: Settings = Depends(current_setti
         settings.typical_shift_hours = max(1.0, float(body.typical_shift_hours))
     if body.setup_complete is not None:
         settings.setup_complete = body.setup_complete
+    if body.clear_roboflow_api_key:
+        settings.roboflow_api_key = None
+    elif body.roboflow_api_key is not None and body.roboflow_api_key.strip():
+        settings.roboflow_api_key = body.roboflow_api_key.strip()
+    if body.roboflow_model_id is not None:
+        mid = body.roboflow_model_id.strip() or DEFAULT_ROBOFLOW_MODEL
+        settings.roboflow_model_id = mid
     db.commit()
     db.refresh(settings)
     return settings_out(settings)
@@ -488,13 +506,16 @@ def test_camera(cam_id: int, _: Settings = Depends(current_settings), db: Sessio
             row.last_tested_ok = True
             if parsed.scheme in ("rtsp", "rtsps"):
                 row.last_test_message = (
-                    "The address looks valid. Live video from an RTSP camera needs a stream box "
-                    "on this network, which is not hooked up yet. You can still save the camera and come back later."
+                    "The address looks valid. This online WashDesk server cannot watch a live RTSP "
+                    "feed on your shop's Wi-Fi unless the camera is reachable from the internet "
+                    "(port forwarding) or you run WashDesk on a computer at the wash. You can still "
+                    "save the address and count cars by uploading a snapshot."
                 )
             else:
                 row.last_test_message = (
-                    "The address looks valid. If this is a snapshot or MJPEG link, you can paste it "
-                    "and we'll show a preview when the camera is reachable."
+                    "The address looks valid. If this is a public snapshot (http/https) link, "
+                    "WashDesk can try to count cars in it. A local 192.168… address is only "
+                    "reachable from a computer on the same shop network."
                 )
     db.commit(); db.refresh(row)
     return camera_out(row)
@@ -1001,6 +1022,157 @@ def export_csv(
 @app.get("/api/health")
 def health():
     return {"ok": True}
+
+
+
+# ---------- Car detection (Roboflow) ----------
+VEHICLE_CLASSES = {
+    "car", "truck", "bus", "motorcycle", "motorbike", "van", "vehicle",
+    "automobile", "pickup", "suv", "coupe", "sedan", "taxi", "lorry",
+}
+
+def _is_private_host(host: str) -> bool:
+    import ipaddress
+    host = (host or "").split("%")[0].strip().strip("[]").lower()
+    if not host or host in ("localhost", "127.0.0.1", "::1"):
+        return True
+    if host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    except ValueError:
+        return False
+
+
+def _fetch_image_from_url(url: str) -> bytes:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise HTTPException(400, "WashDesk can only fetch a still photo from an http:// or https:// address, not a live rtsp:// stream.")
+    if not parsed.netloc:
+        raise HTTPException(400, "That photo address is missing a host name.")
+    host = parsed.hostname or ""
+    if _is_private_host(host):
+        raise HTTPException(
+            400,
+            "That camera is on a private shop network (for example a 192.168… address). "
+            "This online WashDesk server cannot reach it. Upload a snapshot instead, "
+            "or run WashDesk on a computer at the wash, or publish a public snapshot link "
+            "after careful port forwarding.",
+        )
+    req = urllib.request.Request(url, headers={"User-Agent": "WashDesk/2.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = resp.read(8 * 1024 * 1024 + 1)
+    except Exception as exc:
+        raise HTTPException(400, f"Could not download that photo: {exc}") from exc
+    if len(data) > 8 * 1024 * 1024:
+        raise HTTPException(400, "That photo is too large (max 8 MB).")
+    if not data:
+        raise HTTPException(400, "That address did not return a photo.")
+    return data
+
+
+def _roboflow_infer(api_key: str, model_id: str, image_bytes: bytes) -> dict:
+    import base64
+    mid = (model_id or DEFAULT_ROBOFLOW_MODEL).strip().strip("/")
+    if "/" not in mid:
+        raise HTTPException(400, "The model name should look like coco/50 (name, then a slash, then a version).")
+    url = "https://serverless.roboflow.com/" + mid
+    b64 = base64.b64encode(image_bytes).decode("ascii")
+    req = urllib.request.Request(url, data=b64.encode("ascii"), method="POST")
+    req.add_header("Authorization", "Bearer " + api_key)
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:400]
+        if exc.code in (401, 403):
+            raise HTTPException(400, "Roboflow did not accept that API key. Open Settings and paste the Private API Key again.") from exc
+        raise HTTPException(400, f"Roboflow returned an error ({exc.code}). {detail}") from exc
+    except Exception as exc:
+        raise HTTPException(400, f"Could not reach Roboflow: {exc}") from exc
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(400, "Roboflow returned a response that was not JSON.") from exc
+
+
+def _count_vehicles(payload: dict) -> dict:
+    preds = payload.get("predictions") or payload.get("preds") or []
+    if isinstance(payload, list):
+        preds = payload
+    vehicles = []
+    for p in preds:
+        if not isinstance(p, dict):
+            continue
+        label = str(p.get("class") or p.get("class_name") or p.get("label") or "").strip().lower()
+        conf = p.get("confidence", p.get("score"))
+        try:
+            conf = round(float(conf), 3) if conf is not None else None
+        except (TypeError, ValueError):
+            conf = None
+        if label in VEHICLE_CLASSES:
+            vehicles.append({"class": label, "confidence": conf})
+    by = {}
+    for v in vehicles:
+        by[v["class"]] = by.get(v["class"], 0) + 1
+    return {
+        "vehicle_count": len(vehicles),
+        "by_class": by,
+        "predictions": vehicles,
+    }
+
+
+@app.post("/api/detection/count")
+async def count_vehicles(
+    file: Optional[UploadFile] = File(None),
+    snapshot_url: Optional[str] = Form(None),
+    camera_id: Optional[int] = Form(None),
+    settings: Settings = Depends(current_settings),
+    db: Session = Depends(get_db),
+):
+    if not (settings.roboflow_api_key or "").strip():
+        raise HTTPException(400, "Add your free Roboflow API key in Settings first. The Cameras page has step-by-step signup instructions.")
+    model_id = (settings.roboflow_model_id or DEFAULT_ROBOFLOW_MODEL).strip()
+    image_bytes = None
+    source = "upload"
+    if file is not None and file.filename:
+        image_bytes = await file.read()
+        source = "upload"
+        if not image_bytes:
+            raise HTTPException(400, "That file was empty. Try another photo.")
+        if len(image_bytes) > 8 * 1024 * 1024:
+            raise HTTPException(400, "That photo is too large (max 8 MB).")
+    elif snapshot_url and snapshot_url.strip():
+        image_bytes = _fetch_image_from_url(snapshot_url.strip())
+        source = "url"
+    elif camera_id:
+        cam = db.query(Camera).filter(Camera.id == camera_id).first()
+        if not cam:
+            raise HTTPException(404, "Camera not found.")
+        url = (cam.rtsp_url or "").strip()
+        if not url:
+            raise HTTPException(400, "This camera has no stream address yet.")
+        image_bytes = _fetch_image_from_url(url)
+        source = "camera"
+    else:
+        raise HTTPException(400, "Upload a photo, or paste an http/https snapshot address.")
+    payload = _roboflow_infer(settings.roboflow_api_key.strip(), model_id, image_bytes)
+    counted = _count_vehicles(payload)
+    return {
+        "ok": True,
+        "source": source,
+        "model_id": model_id,
+        "vehicle_count": counted["vehicle_count"],
+        "by_class": counted["by_class"],
+        "predictions": counted["predictions"],
+        "note": (
+            "This counted vehicles in a still photo. Live counting from a Reolink camera on your shop Wi-Fi "
+            "needs either a public snapshot link, or WashDesk running on a computer at the wash."
+        ),
+    }
 
 
 # ---------- Static frontend ----------

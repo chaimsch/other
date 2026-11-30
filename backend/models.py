@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Boolean, Text, ForeignKey
+from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Boolean, Text, ForeignKey, text
 from sqlalchemy.orm import sessionmaker, relationship, declarative_base
 import os
 
@@ -23,6 +23,8 @@ class Settings(Base):
     setup_complete = Column(Boolean, default=False)
     demo_mode = Column(Boolean, default=False)
     skip_auto_seed = Column(Boolean, default=False)
+    roboflow_api_key = Column(String, nullable=True)
+    roboflow_model_id = Column(String, default="coco/50")
 
 
 class AuthSession(Base):
@@ -108,3 +110,14 @@ class Event(Base):
 
 
 Base.metadata.create_all(bind=engine)
+
+
+def migrate_schema():
+    """Add new columns to existing SQLite databases without wiping data."""
+    with engine.begin() as conn:
+        rows = conn.execute(text("PRAGMA table_info(settings)")).fetchall()
+        cols = {r[1] for r in rows}
+        if "roboflow_api_key" not in cols:
+            conn.execute(text("ALTER TABLE settings ADD COLUMN roboflow_api_key VARCHAR"))
+        if "roboflow_model_id" not in cols:
+            conn.execute(text("ALTER TABLE settings ADD COLUMN roboflow_model_id VARCHAR DEFAULT 'coco/50'"))
